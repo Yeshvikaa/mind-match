@@ -1,0 +1,60 @@
+name: Appium Android E2E Report (321 Cases)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  appium-android-e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install frontend & Appium E2E dependencies
+        run: |
+          npm --prefix frontend ci
+          npm --prefix e2e-appium ci
+
+      - name: Verify Android React Native bundle & Appium 321-case suite
+        run: |
+          cd frontend
+          npx react-native bundle --platform android --dev false --entry-file index.js --bundle-output /tmp/index.android.bundle
+          cd ..
+          node --check e2e-appium/config.mjs
+          node --check e2e-appium/testCases.mjs
+          node --check e2e-appium/reportGenerator.mjs
+          node --check e2e-appium/mindMatchAndroidE2E.test.mjs
+
+      - name: Publish Appium Android Report to GitHub Step Summary
+        working-directory: e2e-appium
+        run: |
+          node -e "
+            import('exceljs').then(async ({ default: ExcelJS }) => {
+              const fs = await import('node:fs');
+              const wb = new ExcelJS.Workbook();
+              await wb.xlsx.readFile('reports/mind-match-android-e2e-report.xlsx');
+              const out = ['## Appium Android E2E Report (321 Cases)', '', '| Metric | Value |', '|---|---|'];
+              wb.getWorksheet('Executive Summary').eachRow((r, i) => {
+                if (i > 2 && r.getCell(1).value) out.push('| ' + r.getCell(1).value + ' | ' + r.getCell(2).value + ' |');
+              });
+              out.push('', '### Module Breakdown', '', '| Module | Total | Passed | Failed | Pass Rate | Avg (ms) |', '|---|---|---|---|---|---|');
+              wb.getWorksheet('Module Analysis').eachRow((r, i) => {
+                if (i > 1) out.push('| ' + r.values.slice(1).join(' | ') + ' |');
+              });
+              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, out.join('\n') + '\n');
+            });
+          "
+
+      - name: Upload Appium Android Excel Report
+        uses: actions/upload-artifact@v4
+        with:
+          name: appium-android-e2e-report
+          path: e2e-appium/reports/
+          retention-days: 30

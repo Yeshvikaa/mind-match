@@ -1,13 +1,136 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>frontend</title>
+    <title>Mind Match — Spatial Cognitive Studio</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%238ef0d6'/%3E%3Ccircle cx='32' cy='32' r='16' fill='none' stroke='%23142622' stroke-width='5'/%3E%3Ccircle cx='32' cy='32' r='6' fill='%23142622'/%3E%3C/svg%3E"
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --grad: linear-gradient(135deg, #e3fbb0 0%, #8ef0d6 45%, #3cc4b4 100%);
+        --m1: #e3fbb0;
+        --m2: #7ee8d0;
+        --m3: #3cc4b4;
+        --glass-window: rgba(86, 90, 82, 0.38);
+        --glass-card: rgba(255, 255, 255, 0.075);
+        --glass-border: rgba(255, 255, 255, 0.22);
+        --glass-card-border: rgba(255, 255, 255, 0.14);
+        --muted: rgba(255, 255, 255, 0.62);
+        --out: cubic-bezier(0.16, 1, 0.3, 1);
+        --ease: cubic-bezier(0.65, 0, 0.35, 1);
+        --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body,
+      #root {
+        height: 100%;
+        margin: 0;
+        padding: 0;
+        background-color: #161813;
+        font-family: 'Manrope', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+        color: #ffffff;
+        display: flex;
+        flex-direction: column;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      @media (min-width: 901px) {
+        body {
+          height: 100vh;
+          overflow: hidden;
+        }
+      }
+
+      #root > div {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+      }
+
+      .haven-glass {
+        background: rgba(86, 90, 82, 0.38);
+        backdrop-filter: blur(28px) saturate(1.35);
+        -webkit-backdrop-filter: blur(28px) saturate(1.35);
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        box-shadow:
+          inset 0 1px 0 rgba(255, 255, 255, 0.28),
+          0 30px 80px -30px rgba(30, 28, 20, 0.45);
+      }
+
+      .haven-card {
+        background: rgba(255, 255, 255, 0.075);
+        backdrop-filter: blur(20px) saturate(1.25);
+        -webkit-backdrop-filter: blur(20px) saturate(1.25);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+      }
+
+      .haven-mint-card {
+        background: linear-gradient(135deg, #e3fbb0 0%, #8ef0d6 45%, #3cc4b4 100%);
+        border: 1px solid rgba(255, 255, 255, 0.45);
+        box-shadow:
+          inset 0 1px 0 rgba(255, 255, 255, 0.65),
+          0 20px 50px -20px rgba(60, 196, 180, 0.45);
+      }
+
+      @keyframes havenPulse {
+        0%, 100% { opacity: 1; transform: scale(1); }
+        50% { opacity: 0.45; transform: scale(0.82); }
+      }
+
+      @keyframes havenEq1 {
+        0%, 100% { height: 4px; }
+        50% { height: 13px; }
+      }
+      @keyframes havenEq2 {
+        0%, 100% { height: 12px; }
+        50% { height: 5px; }
+      }
+      @keyframes havenEq3 {
+        0%, 100% { height: 7px; }
+        50% { height: 14px; }
+      }
+
+      @keyframes havenKenBurns {
+        0% { transform: scale(1) translate(0, 0); }
+        50% { transform: scale(1.08) translate(-1.5%, -1%); }
+        100% { transform: scale(1) translate(0, 0); }
+      }
+
+      /* Custom subtle scrollbar inside spatial window */
+      ::-webkit-scrollbar {
+        width: 6px;
+        height: 6px;
+      }
+      ::-webkit-scrollbar-track {
+        background: transparent;
+      }
+      ::-webkit-scrollbar-thumb {
+        background: rgba(255, 255, 255, 0.2);
+        border-radius: 999px;
+      }
+      ::-webkit-scrollbar-thumb:hover {
+        background: rgba(142, 240, 214, 0.45);
+      }
+    </style>
   </head>
   <body>
     <div id="root"></div>
-    <script type="module" src="/src/main.jsx"></script>
+    <script type="module" src="/index.web.js"></script>
   </body>
 </html>

@@ -1,25 +1,54 @@
-import Challenge from '../models/Challenge.js';
-import User from '../models/User.js';
-import { isUsingMockDB, mockDB } from '../config/db.js';
+import { supabase, mapSupabaseUser } from '../config/db.js';
+
+const mapSupabaseChallenge = (row) => ({
+  _id: row.id,
+  title: row.title,
+  description: row.description,
+  difficulty: row.difficulty,
+  targetTime: row.target_time,
+  targetMoves: row.target_moves,
+  pointsReward: row.points_reward,
+  isActive: row.is_active,
+  expiryDate: row.expiry_date,
+  createdAt: row.created_at
+});
+
+const updateStreak = (user) => {
+  const now = new Date();
+  const todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (user.dailyStreak.lastActive) {
+    const last = new Date(user.dailyStreak.lastActive);
+    const lastMidnight = new Date(last.getFullYear(), last.getMonth(), last.getDate());
+    const diffDays = Math.round((todayMidnight - lastMidnight) / (1000 * 60 * 60 * 24));
+    if (diffDays === 1) {
+      user.dailyStreak.count += 1;
+    } else if (diffDays > 1) {
+      user.dailyStreak.count = 1;
+    } else if (!user.dailyStreak.count) {
+      user.dailyStreak.count = 1;
+    }
+  } else {
+    user.dailyStreak.count = 1;
+  }
+  user.dailyStreak.lastActive = now.toISOString();
+};
 
 // @desc    Get active daily challenges
 // @route   GET /api/challenges
 // @access  Private
 export const getActiveChallenges = async (req, res) => {
   try {
-    let activeList = [];
-    if (isUsingMockDB) {
-      activeList = mockDB.challenges.filter(c => c.isActive && new Date(c.expiryDate) > new Date());
-    } else {
-      activeList = await Challenge.find({
-        isActive: true,
-        expiryDate: { $gt: new Date() }
-      });
-    }
+    const { data: rows, error } = await supabase
+      .from('challenges')
+      .select('*')
+      .eq('is_active', true)
+      .gt('expiry_date', new Date().toISOString())
+      .order('created_at', { ascending: false });
+    if (error) throw new Error(error.message);
 
     res.json({
       success: true,
-      challenges: activeList
+      challenges: (rows || []).map(mapSupabaseChallenge)
     });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -38,22 +67,18 @@ export const submitChallengeCompletion = async (req, res) => {
   }
 
   try {
-    let challenge = null;
+    const { data: row } = await supabase
+      .from('challenges')
+      .select('*')
+      .eq('id', id)
+      .single();
 
-    if (isUsingMockDB) {
-      challenge = mockDB.challenges.find(c => c._id === id);
-    } else {
-      challenge = await Challenge.findById(id);
-    }
-
-    if (!challenge) {
+    if (!row) {
       return res.status(404).json({ success: false, message: 'Daily challenge not found or expired' });
     }
 
-    // Evaluate success condition
-    const timeSuccess = timeSpent <= challenge.targetTime;
-    const movesSuccess = moves <= challenge.targetMoves;
-    const isCompleted = timeSuccess && movesSuccess;
+    const challenge = mapSupabaseChallenge(row);
+    const isCompleted = timeSpent <= challenge.targetTime && moves <= challenge.targetMoves;
 
     if (!isCompleted) {
       return res.json({
@@ -68,58 +93,31 @@ export const submitChallengeCompletion = async (req, res) => {
       });
     }
 
-    // Award bonus points and advance daily streak
     let updatedPoints = 0;
     let newStreak = 1;
 
-    if (isUsingMockDB) {
-      const userIndex = mockDB.users.findIndex(u => u._id === req.user._id);
-      if (userIndex !== -1) {
-        const user = mockDB.users[userIndex];
-        user.stats.points += challenge.pointsReward;
-        
-        // Streak calculation
-        const now = new Date();
-        if (user.dailyStreak.lastActive) {
-          const diffTime = Math.abs(now - new Date(user.dailyStreak.lastActive));
-          const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-          if (diffDays === 1) {
-            user.dailyStreak.count += 1;
-          } else if (diffDays > 1) {
-            user.dailyStreak.count = 1;
-          }
-        } else {
-          user.dailyStreak.count = 1;
-        }
-        user.dailyStreak.lastActive = now;
-        
-        updatedPoints = user.stats.points;
-        newStreak = user.dailyStreak.count;
-        mockDB.users[userIndex] = user;
-      }
-    } else {
-      const user = await User.findById(req.user._id);
-      if (user) {
-        user.stats.points += challenge.pointsReward;
-        
-        const now = new Date();
-        if (user.dailyStreak.lastActive) {
-          const diffTime = Math.abs(now - new Date(user.dailyStreak.lastActive));
-          const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-          if (diffDays === 1) {
-            user.dailyStreak.count += 1;
-          } else if (diffDays > 1) {
-            user.dailyStreak.count = 1;
-          }
-        } else {
-          user.dailyStreak.count = 1;
-        }
-        user.dailyStreak.lastActive = now;
-        
-        await user.save();
-        updatedPoints = user.stats.points;
-        newStreak = user.dailyStreak.count;
-      }
+    const { data: userRow } = await supabase
+      .from('users')
+      .select('*')
+      .eq('id', req.user._id)
+      .single();
+
+    if (userRow) {
+      const user = mapSupabaseUser(userRow);
+      user.stats.points += challenge.pointsReward;
+      updateStreak(user);
+
+      const { error } = await supabase
+        .from('users')
+        .update({
+          stats: user.stats,
+          daily_streak: user.dailyStreak
+        })
+        .eq('id', req.user._id);
+      if (error) throw new Error(error.message);
+
+      updatedPoints = user.stats.points;
+      newStreak = user.dailyStreak.count;
     }
 
     res.json({

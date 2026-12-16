@@ -1,80 +1,98 @@
-import mongoose from 'mongoose';
+import { createClient } from '@supabase/supabase-js';
 
-const DEFAULT_MONGO_URI = 'mongodb://127.0.0.1:27017/mind_match';
+export let supabase = null;
+export let hasSectorProgressTable = false;
+export let hasOdysseyTables = false;
 
-export let isUsingMockDB = false;
+// In-memory fallbacks when optional migration tables haven't been executed yet
+export const fallbackSectorProgress = new Map();
+export const odysseyFallbackStore = new Map();
+export const worldEventsFallback = [
+  {
+    id: 'evt_surge_1',
+    event_type: 'DOUBLE_SHARD_WEEKEND',
+    title: 'Neural Surge: Double Shard Flux',
+    description: 'All Expeditions & Cognitive Mini-Games grant +50% bonus Neural Shards and Season XP.',
+    reward_multiplier: 1.5,
+    is_active: true,
+    starts_at: new Date().toISOString(),
+    ends_at: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString()
+  }
+];
+export const clansFallback = [
+  {
+    id: 'clan_nexus',
+    name: 'Cyber Nexus',
+    tag: 'NXS',
+    description: 'Elite neural explorers defending Sector 01.',
+    total_points: 2450,
+    members: []
+  },
+  {
+    id: 'clan_void',
+    name: 'Void Breakers',
+    tag: 'VOID',
+    description: 'Specialists in high-speed Singularity boss runs.',
+    total_points: 1980,
+    members: []
+  }
+];
+export const friendsFallback = new Map();
+export const matchHistoryFallback = [];
+export const auditLogsFallback = [];
 
-// Mock database storage for out-of-the-box operation when MongoDB is not running.
-export const mockDB = {
-  users: [],
-  gameSessions: [],
-  scores: [],
-  achievements: [],
-  challenges: []
-};
-
-// Seed initial values for Mock DB
-const seedMockDB = () => {
-  console.log('🌱 Seeding Mock Database with default Achievements & Challenges...');
-  
-  // Default achievements
-  mockDB.achievements = [
-    { _id: 'ach_1', name: 'First Match', description: 'Complete your first game', badgeUrl: '🥇', conditionType: 'games_played', conditionValue: 1 },
-    { _id: 'ach_2', name: 'Speed Demon', description: 'Complete a card match game in under 45 seconds', badgeUrl: '⚡', conditionType: 'time', conditionValue: 45 },
-    { _id: 'ach_3', name: 'Perfect Vision', description: 'Match all cards with 0 visual backtracking errors', badgeUrl: '👁️', conditionType: 'errors', conditionValue: 0 },
-    { _id: 'ach_4', name: 'Match Master', description: 'Achieve 10 total game completions', badgeUrl: '👑', conditionType: 'games_played', conditionValue: 10 }
-  ];
-
-  // Default challenges
-  mockDB.challenges = [
-    {
-      _id: 'ch_1',
-      title: 'Quick Reflexes',
-      description: 'Complete an Easy game in under 20 seconds.',
-      difficulty: 'easy',
-      targetTime: 20,
-      targetMoves: 12,
-      pointsReward: 100,
-      isActive: true,
-      expiryDate: new Date(Date.now() + 24 * 60 * 60 * 1000)
-    },
-    {
-      _id: 'ch_2',
-      title: 'Mind over Grid',
-      description: 'Complete a Medium game with fewer than 22 moves.',
-      difficulty: 'medium',
-      targetTime: 50,
-      targetMoves: 22,
-      pointsReward: 250,
-      isActive: true,
-      expiryDate: new Date(Date.now() + 24 * 60 * 60 * 1000)
-    },
-    {
-      _id: 'ch_3',
-      title: 'Grandmaster Recall',
-      description: 'Match all cards on Hard difficulty with an AI Visual Accuracy above 85%.',
-      difficulty: 'hard',
-      targetTime: 120,
-      targetMoves: 50,
-      pointsReward: 500,
-      isActive: true,
-      expiryDate: new Date(Date.now() + 24 * 60 * 60 * 1000)
-    }
-  ];
+export const mapSupabaseUser = (row) => {
+  if (!row) return null;
+  return {
+    _id: row.id,
+    username: row.username,
+    email: row.email,
+    password: row.password,
+    isGuest: row.is_guest,
+    avatarSeed: row.avatar_seed,
+    theme: row.theme,
+    cardTheme: row.card_theme,
+    soundEnabled: row.sound_enabled,
+    role: row.role,
+    stats: row.stats,
+    achievementsUnlocked: row.achievements_unlocked || [],
+    dailyStreak: row.daily_streak || { count: 0, lastActive: null },
+    createdAt: row.created_at
+  };
 };
 
 export const connectDB = async () => {
-  const uri = process.env.MONGO_URI || DEFAULT_MONGO_URI;
-  try {
-    mongoose.set('strictQuery', false);
-    await mongoose.connect(uri, {
-      serverSelectionTimeoutMS: 2000 // Quick timeout to trigger fallback
-    });
-    console.log('✅ MongoDB connected successfully to ' + uri);
-  } catch (error) {
-    console.warn('⚠️ Could not connect to MongoDB (' + error.message + ').');
-    console.warn('🚀 SWITCHING TO ROBUST IN-MEMORY MOCK DATABASE FALLBACK!');
-    isUsingMockDB = true;
-    seedMockDB();
+  const sbUrl = process.env.SUPABASE_URL;
+  const sbKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+  if (!sbUrl || !sbKey || sbUrl.includes('your-project') || sbKey.includes('your_service_role_key')) {
+    throw new Error('Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY in backend/.env');
   }
+
+  const normalizedUrl = new URL(sbUrl.trim()).origin;
+  const client = createClient(normalizedUrl, sbKey.trim(), {
+    auth: { persistSession: false, autoRefreshToken: false }
+  });
+
+  const { error } = await client.from('users').select('id').limit(1);
+  if (error) {
+    throw new Error(`Supabase connection failed: ${error.message}`);
+  }
+
+  const { error: sectorErr } = await client.from('sector_progress').select('id').limit(1);
+  if (!sectorErr) {
+    hasSectorProgressTable = true;
+  } else {
+    console.warn('⚠️ sector_progress table not yet migrated in Supabase; using safe fallback.');
+  }
+
+  const { error: odysseyErr } = await client.from('player_odyssey_state').select('user_id').limit(1);
+  if (!odysseyErr) {
+    hasOdysseyTables = true;
+  } else {
+    console.warn('⚠️ Odyssey expansion tables not yet migrated; using safe in-memory fallback until supabase_schema.sql is run.');
+  }
+
+  supabase = client;
+  console.log('✅ Supabase connected successfully!');
 };

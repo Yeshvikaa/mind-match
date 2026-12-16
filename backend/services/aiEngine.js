@@ -1,17 +1,84 @@
 /**
  * Mind Match AI Heuristic Engine
- * Computes deep cognitive performance metrics from raw gameplay card-flip trails.
+ * Computes deep 5-axis cognitive performance metrics, prescriptive 1-min calibration,
+ * and per-coordinate board friction heat-maps from raw gameplay card-flip trails.
  */
+
+const buildCalibration = (profile) => {
+  const axes = [
+    {
+      key: 'spatialAccuracy',
+      value: profile.spatialAccuracy,
+      title: 'Spatial Anchoring Drill',
+      drillMode: 'easy',
+      recommendedDifficulty: 'easy',
+      instruction: 'Divide the 4×2 grid into left/right quadrants. Lock each unflipped card position for 0.5s before selecting the next tile.'
+    },
+    {
+      key: 'recallSpeed',
+      value: profile.recallSpeed,
+      title: 'Rapid Recall Sprint',
+      drillMode: 'medium',
+      recommendedDifficulty: 'medium',
+      instruction: 'Aim for sub-900ms pair completion once you recognize a symbol. Trust your peripheral memory instead of re-scanning.'
+    },
+    {
+      key: 'retention',
+      value: profile.retention,
+      title: 'Working-Memory Retention',
+      drillMode: 'medium',
+      recommendedDifficulty: 'medium',
+      instruction: 'Minimize repeat views of the same symbol. Verbally or mentally tag each newly revealed icon with its row/column coordinate.'
+    },
+    {
+      key: 'attentionFocus',
+      value: profile.attentionFocus,
+      title: 'Rhythmic Flow Calibration',
+      drillMode: 'easy',
+      recommendedDifficulty: 'easy',
+      instruction: 'Maintain a steady, rhythmic 1-second cadence between flips to eliminate attention drift and impulsive backtracking.'
+    },
+    {
+      key: 'stressResilience',
+      value: profile.stressResilience,
+      title: 'Overdrive Pressure Inoculation',
+      drillMode: 'hard',
+      recommendedDifficulty: 'hard',
+      instruction: 'Practice recovering immediately after a mismatch without chaining consecutive errors. Keep your streak rhythm steady.'
+    }
+  ];
+
+  const weakest = axes.reduce((min, item) => (item.value < min.value ? item : min), axes[0]);
+  return {
+    weakestAxis: weakest.key,
+    weakestScore: weakest.value,
+    title: weakest.title,
+    durationSeconds: 60,
+    drillMode: weakest.drillMode,
+    recommendedDifficulty: weakest.recommendedDifficulty,
+    instruction: weakest.instruction
+  };
+};
 
 export const analyzeGameplayLog = (flipLog, difficulty) => {
   if (!flipLog || flipLog.length < 4) {
+    const defaultProfile = {
+      spatialAccuracy: 75,
+      recallSpeed: 72,
+      retention: 78,
+      attentionFocus: 80,
+      stressResilience: 74
+    };
     return {
       spatialAccuracy: 75,
       averageRecallDelay: 1500,
       forgettingRate: 1.2,
       attentionFocusScore: 80,
       cognitiveLoadScore: 40,
-      insights: ["Play a few more games to generate deeper AI memory diagnostics!"]
+      cognitiveProfile: defaultProfile,
+      calibration: buildCalibration(defaultProfile),
+      frictionMap: {},
+      insights: ['Play a full game to generate deeper 5-axis AI memory diagnostics!']
     };
   }
 
@@ -19,126 +86,150 @@ export const analyzeGameplayLog = (flipLog, difficulty) => {
   let spatialHits = 0;
   let spatialOpportunities = 0;
   let visualBacktracks = 0;
-  
-  const revealedPositions = {}; // cardIndex -> { value, lastSeenTimestamp }
-  const matchCounts = {}; // cardValue -> viewCount
-  const matchDelays = []; // time differences to successfully complete a known match
+  let consecutiveMistakes = 0;
+  let maxConsecutiveMistakes = 0;
 
-  // Process pairs of flips
+  const revealedPositions = {}; // cardIndex -> { value, timestamp }
+  const matchCounts = {}; // cardValue -> viewCount
+  const matchDelays = [];
+  const cardFriction = {}; // cardIndex -> { flips, backtracks }
+
+  const recordFlip = (idx, isBacktrack = false) => {
+    if (!cardFriction[idx]) {
+      cardFriction[idx] = { flips: 0, backtracks: 0 };
+    }
+    cardFriction[idx].flips += 1;
+    if (isBacktrack) {
+      cardFriction[idx].backtracks += 1;
+    }
+  };
+
   for (let i = 0; i < flipLog.length - 1; i += 2) {
     totalTurns++;
     const f1 = flipLog[i];
     const f2 = flipLog[i + 1];
-
     if (!f1 || !f2) break;
 
-    // Track views
+    recordFlip(f1.cardIndex, false);
     revealedPositions[f1.cardIndex] = { value: f1.cardValue, timestamp: f1.timestamp };
     matchCounts[f1.cardValue] = (matchCounts[f1.cardValue] || 0) + 1;
 
-    // Evaluate turn decision
-    // Does the match for f1 already exist in revealedPositions?
     let knownMatchIndex = -1;
     for (const [idx, data] of Object.entries(revealedPositions)) {
-      const numericIdx = parseInt(idx);
+      const numericIdx = parseInt(idx, 10);
       if (numericIdx !== f1.cardIndex && data.value === f1.cardValue) {
         knownMatchIndex = numericIdx;
         break;
       }
     }
 
+    let turnMatched = f1.cardValue === f2.cardValue;
+    let isBacktrackF2 = false;
+
     if (knownMatchIndex !== -1) {
-      // The player *knew* (or had seen) the matching card before!
       spatialOpportunities++;
       if (f2.cardIndex === knownMatchIndex) {
-        // Player successfully recalled and clicked the matching card!
         spatialHits++;
-        const delay = f2.timestamp - f1.timestamp;
-        matchDelays.push(delay);
-      } else {
-        // Player failed to recall, and flipped some other card
-        // Check if the other card was already seen (visual backtracking error)
-        if (revealedPositions[f2.cardIndex]) {
-          visualBacktracks++;
-        }
+        matchDelays.push(Math.max(100, f2.timestamp - f1.timestamp));
+      } else if (revealedPositions[f2.cardIndex]) {
+        visualBacktracks++;
+        isBacktrackF2 = true;
+      }
+    } else if (!turnMatched && revealedPositions[f2.cardIndex]) {
+      visualBacktracks++;
+      isBacktrackF2 = true;
+    }
+
+    if (turnMatched) {
+      consecutiveMistakes = 0;
+    } else {
+      consecutiveMistakes++;
+      if (consecutiveMistakes > maxConsecutiveMistakes) {
+        maxConsecutiveMistakes = consecutiveMistakes;
       }
     }
 
-    // Now record f2
+    recordFlip(f2.cardIndex, isBacktrackF2);
     revealedPositions[f2.cardIndex] = { value: f2.cardValue, timestamp: f2.timestamp };
     matchCounts[f2.cardValue] = (matchCounts[f2.cardValue] || 0) + 1;
   }
 
-  // AI Metric Calculations
-  
   // 1. Spatial Accuracy (%)
   const spatialAccuracy = spatialOpportunities > 0
     ? Math.round((spatialHits / spatialOpportunities) * 100)
-    : 100; // Perfect if they never missed an opportunity
+    : 100;
 
-  // 2. Average Recall Delay
+  // 2. Average Recall Delay (ms) & Recall Speed (0-100)
   const averageRecallDelay = matchDelays.length > 0
     ? Math.round(matchDelays.reduce((sum, val) => sum + val, 0) / matchDelays.length)
-    : 1200; // Default to 1.2s if no direct recalls occurred
+    : 1200;
+  const recallSpeed = Math.max(25, Math.min(100, Math.round(115 - averageRecallDelay / 35)));
 
-  // 3. Forgetting Rate (average number of times cards are viewed before matching)
+  // 3. Forgetting Rate & Retention (0-100)
   const viewCounts = Object.values(matchCounts);
   const forgettingRate = viewCounts.length > 0
     ? parseFloat((viewCounts.reduce((sum, v) => sum + v, 0) / (viewCounts.length * 2)).toFixed(2))
     : 1.0;
+  const retention = Math.max(25, Math.min(100, Math.round(135 - forgettingRate * 35)));
 
-  // 4. Attention Focus Score (measures speed consistency & avoidance of backtracks)
-  let backtrackPenalty = visualBacktracks * 5;
-  let focus = 100 - backtrackPenalty;
-  
-  // Add a timing variance penalty if user is playing spasmodically
-  let timeDiffs = [];
+  // 4. Attention Focus Score (0-100)
+  let focus = 100 - visualBacktracks * 5;
+  const timeDiffs = [];
   for (let i = 0; i < flipLog.length - 1; i++) {
-    timeDiffs.push(flipLog[i+1].timestamp - flipLog[i].timestamp);
+    timeDiffs.push(flipLog[i + 1].timestamp - flipLog[i].timestamp);
   }
   if (timeDiffs.length > 0) {
-    const mean = timeDiffs.reduce((a,b)=>a+b, 0) / timeDiffs.length;
-    const variance = timeDiffs.reduce((a,b)=>a+Math.pow(b-mean, 2), 0) / timeDiffs.length;
+    const mean = timeDiffs.reduce((a, b) => a + b, 0) / timeDiffs.length;
+    const variance = timeDiffs.reduce((a, b) => a + Math.pow(b - mean, 2), 0) / timeDiffs.length;
     const stdDev = Math.sqrt(variance);
-    // standardise stdDev penalty
     focus -= Math.min(15, Math.round(stdDev / 300));
   }
   const attentionFocusScore = Math.max(35, Math.min(100, Math.round(focus)));
 
-  // 5. Cognitive Load Score (Difficulty scale, mistakes relative to moves)
-  const gridFactor = difficulty === 'hard' ? 8 : (difficulty === 'medium' ? 6 : 4);
-  const baseLoad = (visualBacktracks / totalTurns) * 100;
-  const cognitiveLoadScore = Math.max(15, Math.min(100, Math.round(baseLoad + (gridFactor * 4))));
+  // 5. Stress Resilience (0-100) & Cognitive Load
+  const gridFactor = difficulty === 'singularity' ? 10 : difficulty === 'hard' ? 8 : difficulty === 'medium' ? 6 : 4;
+  const baseLoad = totalTurns > 0 ? (visualBacktracks / totalTurns) * 100 : 20;
+  const cognitiveLoadScore = Math.max(15, Math.min(100, Math.round(baseLoad + gridFactor * 4)));
 
-  // 6. Dynamic Insights (Heuristic Rules)
+  const streakPenalty = maxConsecutiveMistakes * 7;
+  const difficultyBonus = difficulty === 'singularity' ? 10 : difficulty === 'hard' ? 6 : 0;
+  const stressResilience = Math.max(30, Math.min(100, Math.round(96 - streakPenalty - visualBacktracks * 2 + difficultyBonus)));
+
+  const cognitiveProfile = {
+    spatialAccuracy,
+    recallSpeed,
+    retention,
+    attentionFocus: attentionFocusScore,
+    stressResilience
+  };
+
+  // Normalize Board Memory Friction Heat-Map
+  const maxFlips = Math.max(1, ...Object.values(cardFriction).map(c => c.flips + c.backtracks * 2));
+  const frictionMap = {};
+  for (const [idx, data] of Object.entries(cardFriction)) {
+    const raw = (data.flips - 1 + data.backtracks * 2) / maxFlips;
+    frictionMap[idx] = {
+      flips: data.flips,
+      backtracks: data.backtracks,
+      heat: parseFloat(Math.max(0, Math.min(1, raw)).toFixed(2))
+    };
+  }
+
   const insights = [];
-
   if (forgettingRate > 1.4) {
-    insights.push("Memory Decay Alert: You are viewing the same cards multiple times. Try dividing the board mentally into quadrants (e.g., upper left) to anchor your visual mapping.");
+    insights.push('Memory Decay Alert: Divide the board mentally into quadrants to anchor your visual mapping.');
   } else {
-    insights.push("Retention Star: You are matching cards within very few exposures, showing strong short-term memory anchoring.");
+    insights.push('Retention Star: Strong short-term memory anchoring with minimal repeat exposures.');
   }
-
   if (spatialAccuracy < 70) {
-    insights.push("Spatial Precision Note: We noticed visual backtracking errors. When you flip a card and don't match it, close your eyes for a split second to lock its grid location.");
+    insights.push('Spatial Precision Note: Lock each flipped tile position briefly before moving to the next.');
   } else {
-    insights.push("High Visual Recall: Your spatial recall is excellent. You successfully capture matches when the card has been previously revealed.");
+    insights.push('High Visual Recall: Excellent spatial recall on previously revealed cards.');
   }
-
   if (attentionFocusScore < 70) {
-    insights.push("Concentration Drift: The variation in your turn speed suggests moments of distraction. Setting a steady, rhythmic pace improves recall efficiency.");
+    insights.push('Concentration Drift: Steady rhythmic pacing will improve recall efficiency.');
   } else {
-    insights.push("Flow State Achieved: Your rhythmic speed and consistent execution indicate high engagement and focused attention.");
-  }
-
-  if (difficulty === 'easy' && spatialAccuracy > 85) {
-    insights.push("Pacing Recommendation: Easy mode is no longer challenging your working memory! Upgrade to Medium (6x6) to stimulate new neuroplastic growth.");
-  } else if (difficulty === 'medium' && spatialAccuracy > 90) {
-    insights.push("Cognitive Challenge: Outstanding! Your score suggests you are ready for Hard (8x8). This will significantly test your spatial chunking skills.");
-  } else if (difficulty === 'hard' && cognitiveLoadScore < 50) {
-    insights.push("Mastery Status: You have mastered the largest layout! Challenge friends in real-time Multiplayer to test your speed under pressure.");
-  } else {
-    insights.push("Consistency Booster: Repeat play is the fastest way to build neural connections. Keep practicing at this difficulty to bring down your average completion time.");
+    insights.push('Flow State Achieved: Consistent execution speed and focused attention.');
   }
 
   return {
@@ -147,6 +238,9 @@ export const analyzeGameplayLog = (flipLog, difficulty) => {
     forgettingRate,
     attentionFocusScore,
     cognitiveLoadScore,
+    cognitiveProfile,
+    calibration: buildCalibration(cognitiveProfile),
+    frictionMap,
     insights
   };
 };

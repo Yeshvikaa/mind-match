@@ -1,0 +1,14 @@
+{
+  "name": "mind-match-e2e-appium",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "End-to-end Appium (UiAutomator2) Android test suite with Excel (.xlsx) analysis report for Mind Match",
+  "scripts": {
+    "test": "node mindMatchAndroidE2E.test.mjs"
+  },
+  "dependencies": {
+    "exceljs": "^4.4.0",
+    "webdriverio": "^9.12.0"
+  }
+}

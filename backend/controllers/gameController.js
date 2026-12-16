@@ -1,11 +1,7 @@
-import GameSession from '../models/GameSession.js';
-import User from '../models/User.js';
-import Score from '../models/Score.js';
-import Achievement from '../models/Achievement.js';
 import { analyzeGameplayLog } from '../services/aiEngine.js';
-import { isUsingMockDB, mockDB } from '../config/db.js';
+import { supabase, mapSupabaseUser } from '../config/db.js';
+import { getOrCreateOdysseyState, saveOdysseyState } from './odysseyController.js';
 
-// Predefined achievements array
 const achievementsList = [
   { id: 'ach_1', name: 'First Match', description: 'Complete your first memory card game.', badgeUrl: '🥇' },
   { id: 'ach_2', name: 'Speed Demon', description: 'Complete a card match game in under 45 seconds.', badgeUrl: '⚡' },
@@ -13,27 +9,19 @@ const achievementsList = [
   { id: 'ach_4', name: 'Match Master', description: 'Achieve 10 total game completions.', badgeUrl: '👑' }
 ];
 
-// Helper to evaluate and unlock achievements
 const runAchievementsEvaluator = (user, session, aiStats) => {
   const newUnlocks = [];
   const currentUnlockedIds = user.achievementsUnlocked.map(a => a.achievementId);
 
-  // 1. First Match
   if (!currentUnlockedIds.includes('ach_1') && user.stats.gamesPlayed >= 1) {
     newUnlocks.push({ achievementId: 'ach_1', unlockedAt: new Date() });
   }
-
-  // 2. Speed Demon
   if (!currentUnlockedIds.includes('ach_2') && session.timeSpent < 45) {
     newUnlocks.push({ achievementId: 'ach_2', unlockedAt: new Date() });
   }
-
-  // 3. Perfect Vision
   if (!currentUnlockedIds.includes('ach_3') && aiStats.spatialAccuracy === 100 && session.difficulty !== 'easy') {
     newUnlocks.push({ achievementId: 'ach_3', unlockedAt: new Date() });
   }
-
-  // 4. Match Master
   if (!currentUnlockedIds.includes('ach_4') && user.stats.gamesPlayed >= 10) {
     newUnlocks.push({ achievementId: 'ach_4', unlockedAt: new Date() });
   }
@@ -52,138 +40,109 @@ export const saveGameSession = async (req, res) => {
   }
 
   try {
-    // 1. Run AI cognitive heuristics
     const aiStats = analyzeGameplayLog(flipLog, difficulty);
 
-    let updatedUser;
-    let savedSessionId;
+    const { data: userRow, error: userErr } = await supabase
+      .from('users')
+      .select('*')
+      .eq('id', req.user._id)
+      .single();
 
-    if (isUsingMockDB) {
-      const userIndex = mockDB.users.findIndex(u => u._id === req.user._id);
-      if (userIndex === -1) {
-        return res.status(404).json({ success: false, message: 'User not found in mock store' });
-      }
-
-      const user = mockDB.users[userIndex];
-
-      // Update basic cumulative stats
-      user.stats.gamesPlayed += 1;
-      user.stats.gamesWon += 1;
-      user.stats.totalMoves += moves;
-      user.stats.totalTime += timeSpent;
-      user.stats.avgCompletionTime = Math.round(user.stats.totalTime / user.stats.gamesPlayed);
-      
-      if (score > user.stats.bestScore) user.stats.bestScore = score;
-
-      // Update difficulty speed records
-      if (difficulty === 'easy' && timeSpent < user.stats.bestTimeEasy) user.stats.bestTimeEasy = timeSpent;
-      if (difficulty === 'medium' && timeSpent < user.stats.bestTimeMedium) user.stats.bestTimeMedium = timeSpent;
-      if (difficulty === 'hard' && timeSpent < user.stats.bestTimeHard) user.stats.bestTimeHard = timeSpent;
-
-      // Add points
-      user.stats.points += score + (difficulty === 'hard' ? 200 : (difficulty === 'medium' ? 100 : 50));
-
-      // Run Achievements Check
-      const newlyUnlocked = runAchievementsEvaluator(user, { difficulty, timeSpent }, aiStats);
-      if (newlyUnlocked.length > 0) {
-        user.achievementsUnlocked = [...user.achievementsUnlocked, ...newlyUnlocked];
-        user.stats.points += newlyUnlocked.length * 200; // 200 bonus pts per achievement
-      }
-
-      mockDB.users[userIndex] = user;
-      updatedUser = user;
-
-      // Save session
-      savedSessionId = 'mock_ses_' + Math.random().toString(36).substr(2, 9);
-      const sessionObj = {
-        _id: savedSessionId,
-        userId: user._id,
-        difficulty,
-        moves,
-        timeSpent,
-        score,
-        flipLog,
-        aiAnalytics: aiStats,
-        isMultiplayer: isMultiplayer || false,
-        multiplayerOpponentId: opponentId || null,
-        createdAt: new Date()
-      };
-      mockDB.gameSessions.push(sessionObj);
-
-      // Save scoreboard entry
-      mockDB.scores.push({
-        _id: 'mock_sc_' + Math.random().toString(36).substr(2, 9),
-        userId: user._id,
-        username: user.username,
-        score,
-        difficulty,
-        timeSpent,
-        moves,
-        createdAt: new Date()
-      });
-
-      return res.status(201).json({
-        success: true,
-        session: sessionObj,
-        newAchievements: newlyUnlocked.map(un => achievementsList.find(a => a.id === un.achievementId)),
-        userStats: user.stats
-      });
-    }
-
-    // Standard MongoDB Mongoose Flow
-    const user = await User.findById(req.user._id);
-    if (!user) {
+    if (userErr || !userRow) {
       return res.status(404).json({ success: false, message: 'User profile not found' });
     }
 
+    const user = mapSupabaseUser(userRow);
     user.stats.gamesPlayed += 1;
     user.stats.gamesWon += 1;
     user.stats.totalMoves += moves;
     user.stats.totalTime += timeSpent;
     user.stats.avgCompletionTime = Math.round(user.stats.totalTime / user.stats.gamesPlayed);
-    
-    if (score > user.stats.bestScore) user.stats.bestScore = score;
 
+    if (score > user.stats.bestScore) user.stats.bestScore = score;
     if (difficulty === 'easy' && timeSpent < user.stats.bestTimeEasy) user.stats.bestTimeEasy = timeSpent;
     if (difficulty === 'medium' && timeSpent < user.stats.bestTimeMedium) user.stats.bestTimeMedium = timeSpent;
     if (difficulty === 'hard' && timeSpent < user.stats.bestTimeHard) user.stats.bestTimeHard = timeSpent;
 
-    user.stats.points += score + (difficulty === 'hard' ? 200 : (difficulty === 'medium' ? 100 : 50));
+    user.stats.points += score + (difficulty === 'singularity' ? 350 : difficulty === 'hard' ? 200 : difficulty === 'medium' ? 100 : 50);
 
     const newlyUnlocked = runAchievementsEvaluator(user, { difficulty, timeSpent }, aiStats);
     if (newlyUnlocked.length > 0) {
-      user.achievementsUnlocked.push(...newlyUnlocked);
+      user.achievementsUnlocked = [...user.achievementsUnlocked, ...newlyUnlocked];
       user.stats.points += newlyUnlocked.length * 200;
     }
 
-    await user.save();
+    const { error: updateErr } = await supabase
+      .from('users')
+      .update({
+        stats: user.stats,
+        achievements_unlocked: user.achievementsUnlocked
+      })
+      .eq('id', req.user._id);
+    if (updateErr) throw new Error(updateErr.message);
 
-    // Create session
-    const session = await GameSession.create({
-      userId: req.user._id,
-      difficulty,
-      moves,
-      timeSpent,
-      score,
-      flipLog,
-      aiAnalytics: aiStats,
-      isMultiplayer: isMultiplayer || false,
-      multiplayerOpponentId: opponentId || null
-    });
+    const { data: sessionRow, error: sesErr } = await supabase
+      .from('game_sessions')
+      .insert({
+        user_id: req.user._id,
+        difficulty,
+        moves,
+        time_spent: timeSpent,
+        score,
+        flip_log: flipLog || [],
+        ai_analytics: aiStats,
+        is_multiplayer: isMultiplayer || false,
+        multiplayer_opponent_id: opponentId || null
+      })
+      .select('*')
+      .single();
+    if (sesErr) throw new Error(sesErr.message);
 
-    // Create Score record
-    await Score.create({
-      userId: req.user._id,
-      username: req.user.username,
-      score,
-      difficulty,
-      timeSpent,
-      moves
-    });
+    const { error: scoreErr } = await supabase
+      .from('scores')
+      .insert({
+        user_id: req.user._id,
+        username: req.user.username,
+        score,
+        difficulty,
+        time_spent: timeSpent,
+        moves
+      });
+    if (scoreErr) throw new Error(scoreErr.message);
+
+    // Update Odyssey XP & mission progress safely
+    try {
+      const odyssey = await getOrCreateOdysseyState(req.user._id);
+      const xpGain = difficulty === 'singularity' ? 160 : difficulty === 'hard' ? 110 : difficulty === 'medium' ? 75 : 50;
+      const progress = { ...(odyssey.missions_progress || {}) };
+      progress.gamesPlayed = (progress.gamesPlayed || 0) + 1;
+      if ((req.body.maxCombo || 0) >= 5) {
+        progress.combo5 = (progress.combo5 || 0) + 1;
+      }
+      await saveOdysseyState(req.user._id, {
+        xp: odyssey.xp + xpGain,
+        season_xp: odyssey.season_xp + xpGain,
+        missions_progress: progress
+      });
+    } catch {
+      // Non-fatal if odyssey state update fails
+    }
 
     res.status(201).json({
       success: true,
-      session,
+      session: {
+        _id: sessionRow.id,
+        userId: sessionRow.user_id,
+        difficulty: sessionRow.difficulty,
+        moves: sessionRow.moves,
+        timeSpent: sessionRow.time_spent,
+        score: sessionRow.score,
+        flipLog: sessionRow.flip_log,
+        aiAnalytics: sessionRow.ai_analytics,
+        isMultiplayer: sessionRow.is_multiplayer,
+        multiplayerOpponentId: sessionRow.multiplayer_opponent_id,
+        createdAt: sessionRow.created_at
+      },
       newAchievements: newlyUnlocked.map(un => achievementsList.find(a => a.id === un.achievementId)),
       userStats: user.stats
     });
@@ -198,29 +157,43 @@ export const saveGameSession = async (req, res) => {
 // @access  Private
 export const getStats = async (req, res) => {
   try {
-    let sessions = [];
-    if (isUsingMockDB) {
-      sessions = mockDB.gameSessions
-        .filter(s => s.userId === req.user._id)
-        .sort((a, b) => b.createdAt - a.createdAt);
-    } else {
-      sessions = await GameSession.find({ userId: req.user._id })
-        .sort({ createdAt: -1 })
-        .limit(10);
-    }
+    const { data: rows, error } = await supabase
+      .from('game_sessions')
+      .select('*')
+      .eq('user_id', req.user._id)
+      .order('created_at', { ascending: false })
+      .limit(10);
+    if (error) throw new Error(error.message);
 
-    // Compile dynamic AI history metrics
-    const cognitiveTrend = sessions.map(s => ({
-      date: s.createdAt,
-      difficulty: s.difficulty,
-      score: s.score,
-      moves: s.moves,
-      time: s.timeSpent,
-      spatialAccuracy: s.aiAnalytics?.spatialAccuracy || 75,
-      attentionScore: s.aiAnalytics?.attentionFocusScore || 80
+    const cognitiveTrend = (rows || []).map(r => ({
+      date: r.created_at,
+      difficulty: r.difficulty,
+      score: r.score,
+      moves: r.moves,
+      time: r.time_spent,
+      spatialAccuracy: r.ai_analytics?.spatialAccuracy || 75,
+      attentionScore: r.ai_analytics?.attentionFocusScore || 80
     }));
 
-    // Compile unlocked list with badges
+    // Compute aggregated 5-axis Cognitive Profile & latest Board Friction Heat-Map
+    const profiles = (rows || []).map(r => r.ai_analytics?.cognitiveProfile).filter(Boolean);
+    const avgAxis = (key, fallback) =>
+      profiles.length > 0
+        ? Math.round(profiles.reduce((s, p) => s + (p[key] ?? fallback), 0) / profiles.length)
+        : fallback;
+
+    const cognitiveProfile = {
+      spatialAccuracy: avgAxis('spatialAccuracy', 75),
+      recallSpeed: avgAxis('recallSpeed', 72),
+      retention: avgAxis('retention', 78),
+      attentionFocus: avgAxis('attentionFocus', 80),
+      stressResilience: avgAxis('stressResilience', 74)
+    };
+
+    const latestSessionWithAnalytics = (rows || []).find(r => r.ai_analytics?.calibration);
+    const calibration = latestSessionWithAnalytics?.ai_analytics?.calibration || null;
+    const latestFrictionMap = (rows || []).find(r => r.ai_analytics?.frictionMap && Object.keys(r.ai_analytics.frictionMap).length > 0)?.ai_analytics?.frictionMap || {};
+
     const unlockedAchievements = req.user.achievementsUnlocked.map(un => {
       const match = achievementsList.find(a => a.id === un.achievementId);
       return {
@@ -235,6 +208,9 @@ export const getStats = async (req, res) => {
       unlockedAchievements,
       allAchievements: achievementsList,
       cognitiveTrend,
+      cognitiveProfile,
+      calibration,
+      latestFrictionMap,
       streak: req.user.dailyStreak
     });
   } catch (error) {
@@ -246,21 +222,29 @@ export const getStats = async (req, res) => {
 // @route   GET /api/game/leaderboard
 // @access  Public
 export const getLeaderboard = async (req, res) => {
-  const { difficulty } = req.query; // 'easy', 'medium', 'hard' (defaults to 'medium')
+  const { difficulty } = req.query;
   const diffFilter = difficulty || 'medium';
 
   try {
-    let list = [];
-    if (isUsingMockDB) {
-      list = mockDB.scores
-        .filter(s => s.difficulty === diffFilter)
-        .sort((a, b) => b.score - a.score || a.timeSpent - b.timeSpent)
-        .slice(0, 10);
-    } else {
-      list = await Score.find({ difficulty: diffFilter })
-        .sort({ score: -1, timeSpent: 1 })
-        .limit(10);
-    }
+    const { data: rows, error } = await supabase
+      .from('scores')
+      .select('*')
+      .eq('difficulty', diffFilter)
+      .order('score', { ascending: false })
+      .order('time_spent', { ascending: true })
+      .limit(10);
+    if (error) throw new Error(error.message);
+
+    const list = (rows || []).map(r => ({
+      _id: r.id,
+      userId: r.user_id,
+      username: r.username,
+      score: r.score,
+      difficulty: r.difficulty,
+      timeSpent: r.time_spent,
+      moves: r.moves,
+      createdAt: r.created_at
+    }));
 
     res.json({
       success: true,

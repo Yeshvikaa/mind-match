@@ -45,7 +45,8 @@ export const initMultiplayerSocket = (io) => {
           id: socket.id,
           username,
           score: 0,
-          moves: 0
+          moves: 0,
+          streak: 0
         },
         guest: null,
         board: null,
@@ -81,7 +82,8 @@ export const initMultiplayerSocket = (io) => {
         id: socket.id,
         username,
         score: 0,
-        moves: 0
+        moves: 0,
+        streak: 0
       };
 
       room.status = 'ready';
@@ -109,7 +111,8 @@ export const initMultiplayerSocket = (io) => {
           id: socket.id,
           username,
           score: 0,
-          moves: 0
+          moves: 0,
+          streak: 0
         };
         matchedRoom.status = 'ready';
         socket.join(matchedRoom.code);
@@ -126,7 +129,8 @@ export const initMultiplayerSocket = (io) => {
             id: socket.id,
             username,
             score: 0,
-            moves: 0
+            moves: 0,
+            streak: 0
           },
           guest: null,
           board: null,
@@ -145,10 +149,11 @@ export const initMultiplayerSocket = (io) => {
     // Start Multiplayer Match
     socket.on('start_game', ({ roomCode }) => {
       const room = rooms.get(roomCode);
-      if (!room || room.host.id !== socket.id) return;
+      if (!room || room.host.id !== socket.id || !room.guest) return;
 
       room.board = generateMultiplayerBoard(room.difficulty);
       room.status = 'playing';
+      room.activeFlips = [];
 
       io.to(roomCode).emit('game_started', {
         board: room.board.map(c => ({ id: c.id, isFlipped: false, isMatched: false })), // obfuscated values, server handles checks!
@@ -169,6 +174,7 @@ export const initMultiplayerSocket = (io) => {
 
       const activePlayer = room.host.id === socket.id ? room.host : room.guest;
       const opponentPlayer = room.host.id === socket.id ? room.guest : room.host;
+      if (!activePlayer || !opponentPlayer) return;
       
       const flippedCard = room.board[cardIndex];
       
@@ -176,6 +182,7 @@ export const initMultiplayerSocket = (io) => {
 
       // Track active turn flips
       if (!room.activeFlips) room.activeFlips = [];
+      if (room.activeFlips.length >= 2) return;
 
       flippedCard.isFlipped = true;
       room.activeFlips.push(cardIndex);
@@ -202,6 +209,7 @@ export const initMultiplayerSocket = (io) => {
           card1.isMatched = true;
           card2.isMatched = true;
           activePlayer.score += 100;
+          activePlayer.streak = (activePlayer.streak || 0) + 1;
           room.matchesFound += 1;
           
           room.activeFlips = [];
@@ -212,8 +220,17 @@ export const initMultiplayerSocket = (io) => {
             scoreGuest: room.guest.score,
             playerSocketId: socket.id,
             movesHost: room.host.moves,
-            movesGuest: room.guest.moves
+            movesGuest: room.guest.moves,
+            streak: activePlayer.streak
           });
+
+          if (activePlayer.streak >= 3) {
+            io.to(roomCode).emit('streak_interference', {
+              targetSocketId: opponentPlayer.id,
+              attackerUsername: activePlayer.username,
+              streak: activePlayer.streak
+            });
+          }
 
           // Check Win Condition
           const totalPairsNeeded = room.difficulty === 'easy' ? 4 : (room.difficulty === 'hard' ? 12 : 8);
@@ -235,6 +252,7 @@ export const initMultiplayerSocket = (io) => {
           // Flip back server state
           card1.isFlipped = false;
           card2.isFlipped = false;
+          activePlayer.streak = 0;
           room.activeFlips = [];
 
           // Switch turns
@@ -249,6 +267,105 @@ export const initMultiplayerSocket = (io) => {
           });
         }
       }
+    });
+
+    // Ranked Matchmaking (skill-aware / competitive mode)
+    socket.on('ranked_match', ({ username, elo = 1000 }) => {
+      let matchedRoom = null;
+      for (const [, r] of rooms.entries()) {
+        if (r.status === 'waiting' && !r.guest && r.mode === 'ranked') {
+          matchedRoom = r;
+          break;
+        }
+      }
+
+      if (matchedRoom) {
+        matchedRoom.guest = {
+          id: socket.id,
+          username,
+          score: 0,
+          moves: 0,
+          streak: 0,
+          elo,
+          shielded: false
+        };
+        matchedRoom.status = 'ready';
+        socket.join(matchedRoom.code);
+        io.to(matchedRoom.code).emit('room_ready', matchedRoom);
+      } else {
+        const roomCode = generateRoomCode();
+        const room = {
+          code: roomCode,
+          difficulty: 'medium',
+          mode: 'ranked',
+          host: {
+            id: socket.id,
+            username,
+            score: 0,
+            moves: 0,
+            streak: 0,
+            elo,
+            shielded: false
+          },
+          guest: null,
+          board: null,
+          turn: socket.id,
+          status: 'waiting',
+          matchesFound: 0
+        };
+        rooms.set(roomCode, room);
+        socket.join(roomCode);
+        socket.emit('room_created', room);
+      }
+    });
+
+    // Cyber Arena Power Activation (Casual & Balanced Ranked)
+    socket.on('use_power', ({ roomCode, powerId }) => {
+      const room = rooms.get(roomCode);
+      if (!room || room.status !== 'playing') return;
+
+      const activePlayer = room.host.id === socket.id ? room.host : room.guest;
+      const opponentPlayer = room.host.id === socket.id ? room.guest : room.host;
+      if (!activePlayer || !opponentPlayer) return;
+
+      if (powerId === 'memory_shield') {
+        activePlayer.shielded = true;
+        io.to(roomCode).emit('power_activated', {
+          powerId,
+          bySocketId: socket.id,
+          byUsername: activePlayer.username,
+          targetSocketId: socket.id
+        });
+      } else if (powerId === 'static_interference' || powerId === 'phase_shift') {
+        if (opponentPlayer.shielded) {
+          opponentPlayer.shielded = false;
+          io.to(roomCode).emit('power_blocked', {
+            powerId,
+            byUsername: activePlayer.username,
+            blockedBy: opponentPlayer.username
+          });
+        } else {
+          io.to(roomCode).emit('power_activated', {
+            powerId,
+            bySocketId: socket.id,
+            byUsername: activePlayer.username,
+            targetSocketId: opponentPlayer.id
+          });
+        }
+      } else if (powerId === 'quantum_reveal') {
+        const unflipped = room.board.find(c => !c.isFlipped && !c.isMatched);
+        if (unflipped) {
+          socket.emit('quantum_reveal_result', { cardIndex: unflipped.id, value: unflipped.value });
+        }
+      }
+    });
+
+    // Opponent focus/reticle tracking
+    socket.on('hover_card', ({ roomCode, cardIndex }) => {
+      socket.to(roomCode).emit('opponent_focus', {
+        cardIndex,
+        playerSocketId: socket.id
+      });
     });
 
     // Room messaging

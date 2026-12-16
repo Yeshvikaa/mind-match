@@ -1,0 +1,15 @@
+{
+  "name": "mind-match-e2e-selenium",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "End-to-end Selenium WebDriver test suite with Excel (.xlsx) analysis report for Mind Match",
+  "scripts": {
+    "test": "node mindMatchE2E.test.mjs",
+    "test:headless": "HEADLESS=true node mindMatchE2E.test.mjs"
+  },
+  "dependencies": {
+    "exceljs": "^4.4.0",
+    "selenium-webdriver": "^4.29.0"
+  }
+}

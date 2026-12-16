@@ -1,0 +1,14 @@
+{
+  "name": "mind-match-load-testing",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Baseline/Load testing suite (100 concurrent virtual users for 60s) with Excel (.xlsx) analysis report for Mind Match API",
+  "scripts": {
+    "test": "node loadTest.mjs",
+    "test:quick": "VUS=25 DURATION_SEC=10 node loadTest.mjs"
+  },
+  "dependencies": {
+    "exceljs": "^4.4.0"
+  }
+}

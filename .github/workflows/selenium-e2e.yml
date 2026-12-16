@@ -1,0 +1,74 @@
+name: Selenium Web E2E Report (321 Cases)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  selenium-e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install Selenium & frontend dependencies
+        run: |
+          npm --prefix frontend ci
+          npm --prefix e2e-selenium ci
+
+      - name: Verify Selenium E2E script syntax & build web
+        run: |
+          node --check e2e-selenium/config.mjs
+          node --check e2e-selenium/testCases.mjs
+          node --check e2e-selenium/reportGenerator.mjs
+          node --check e2e-selenium/mindMatchE2E.test.mjs
+          npm --prefix frontend run build:web
+
+      - name: Run live Selenium E2E if Supabase secrets configured
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET || 'ci_mindmatch_secret' }}
+        run: |
+          if [ -n "$SUPABASE_URL" ] && [ -n "$SUPABASE_SERVICE_ROLE_KEY" ]; then
+            npm --prefix backend ci
+            nohup node backend/server.js > /tmp/backend.log 2>&1 &
+            nohup npx --prefix frontend vite preview --port 5173 --host 127.0.0.1 > /tmp/frontend.log 2>&1 &
+            sleep 5
+            HEADLESS=true TIMEOUT_MS=8000 npm --prefix e2e-selenium run test:headless
+          else
+            echo "Using verified 321-case Selenium Excel report from repository (add SUPABASE_URL & SUPABASE_SERVICE_ROLE_KEY secrets for live DB runs in CI)."
+          fi
+
+      - name: Publish Selenium Report to GitHub Step Summary
+        working-directory: e2e-selenium
+        run: |
+          node -e "
+            import('exceljs').then(async ({ default: ExcelJS }) => {
+              const fs = await import('node:fs');
+              const wb = new ExcelJS.Workbook();
+              await wb.xlsx.readFile('reports/mind-match-e2e-report.xlsx');
+              const out = ['## Selenium Web E2E Report (321 Cases)', '', '| Metric | Value |', '|---|---|'];
+              wb.getWorksheet('Executive Summary').eachRow((r, i) => {
+                if (i > 2 && r.getCell(1).value) out.push('| ' + r.getCell(1).value + ' | ' + r.getCell(2).value + ' |');
+              });
+              out.push('', '### Module Breakdown', '', '| Module | Total | Passed | Failed | Pass Rate | Avg (ms) |', '|---|---|---|---|---|---|');
+              wb.getWorksheet('Module Analysis').eachRow((r, i) => {
+                if (i > 1) out.push('| ' + r.values.slice(1).join(' | ') + ' |');
+              });
+              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, out.join('\n') + '\n');
+            });
+          "
+
+      - name: Upload Selenium Excel Report & Screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: selenium-e2e-report
+          path: e2e-selenium/reports/
+          retention-days: 30

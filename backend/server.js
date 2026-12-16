@@ -40,9 +40,10 @@ app.use(express.json({ limit: '10mb' }));
 app.use('/api', apiRoutes);
 
 // Health Check
-app.get('/', (req, res) => {
+app.get(['/', '/health', '/api/health'], (req, res) => {
   res.json({
     success: true,
+    status: 'ok',
     message: '🧠 Mind Match Game API is running!'
   });
 });
@@ -51,7 +52,7 @@ app.get('/', (req, res) => {
 initMultiplayerSocket(io);
 
 // Start Server
-const PORT = process.env.PORT || 5000;
+const PORT = process.env.PORT || 5001;
 
 connectDB()
   .then(() => {
